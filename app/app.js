@@ -102,15 +102,15 @@
           <h3>${esc(c.name)}</h3>
           <div class="sub">${esc(c.set.name)}${c.set.date ? ` · released ${esc(released(c.set.date))}` : ''}</div>
           <div class="sub">${c.num ? '#' + esc(c.num) + ' · ' : ''}${esc(c.rarity)} · ${esc(GAME_LABEL[it.game])}</div>
-          ${it.check ? '<div class="flag">⚠︎ Not 100% sure this is the right version. Tap “Change” to check.</div>' : ''}
+          ${it.check ? '<div class="flag">⚠︎ Not 100% sure this is the right version. Check the Version list below.</div>' : ''}
           <div class="price"><span class="amt">${money(m)}</span><span class="lbl">market${it.printing && printings.length > 1 ? ' · ' + esc(it.printing) : ''}</span></div>
           ${chips}
           ${psaHtml(it)}
           <div class="actions">
             <a class="btn secondary" href="${tcgUrl(c.id)}" target="_blank" rel="noopener">TCGplayer ↗</a>
-            <button class="btn secondary" data-act="change">Change</button>
             <button class="btn ghost" data-act="remove">Remove</button>
           </div>
+          ${versionsHtml(it, c)}
         </div>
       </article>`;
     }).join('');
@@ -457,6 +457,40 @@ or {"pages":[]} if you found no matching PSA page.`;
     }, 20 * 1000);
   }
 
+  // ---------- versions dropdown ----------
+  const versionCache = new Map();
+  function versionsOf(it, c) {
+    const k = `${it.game}:${c.id}`;
+    if (!versionCache.has(k)) versionCache.set(k, M.versions(c, games[it.game]));
+    return versionCache.get(k);
+  }
+  function versionLabel(v, current) {
+    const p = Object.values(v.prices)[0];
+    const year = (v.set.date || '').slice(0, 4);
+    const name = v.name !== current.name ? `${M.baseName(v.name) === M.baseName(current.name) ? v.name.replace(/\s+-\s+[A-Za-z]*\d[\w/-]*\s*$/, '') : v.name} · ` : '';
+    return `${name}${v.set.name}${year ? ` (${year})` : ''} · #${v.num} · ${v.rarity}${p && p[0] != null ? ` · ${money(p[0])}` : ''}`;
+  }
+  function versionsHtml(it, c) {
+    const vs = versionsOf(it, c);
+    const opts = vs.map((v) => `<option value="${v.id}"${v.id === c.id ? ' selected' : ''}>${v.id === c.id ? '✓ ' : ''}${esc(versionLabel(v, c))}</option>`);
+    if (!vs.some((v) => v.id === c.id)) opts.unshift(`<option value="${c.id}" selected>✓ ${esc(versionLabel(c, c))}</option>`);
+    opts.push('<option value="search">Search all cards…</option>');
+    return `<label class="versions"><span>Version${vs.length > 1 ? ` (${vs.length})` : ''}</span><select data-act="version" aria-label="Choose version">${opts.join('')}</select></label>`;
+  }
+  $('#list').addEventListener('change', (e) => {
+    const sel = e.target.closest('select[data-act="version"]');
+    if (!sel) return;
+    const it = list.find((x) => x.uid === sel.closest('.item').dataset.uid);
+    if (!it) return;
+    if (sel.value === 'search') { render(); openPicker(it); return; }
+    const c = games[it.game] && games[it.game].byId.get(Number(sel.value));
+    if (!c || c.id === it.pid) return;
+    it.pid = c.id;
+    it.check = false;
+    it.printing = M.pickPrinting(c.prices, it.detected?.finish, it.detected?.variant);
+    saveList(); render(); queuePsa();
+  });
+
   $('#list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
@@ -485,7 +519,7 @@ or {"pages":[]} if you found no matching PSA page.`;
   }
 
   const PROMPT = `You are identifying trading cards so their prices can be looked up on TCGplayer.
-Identify every Pokémon TCG or One Piece Card Game card that is fully or mostly visible in the photo. Read the printed text carefully, especially the collector number (bottom corner) and the set code.
+Identify every Pokémon TCG or One Piece Card Game card that is fully or mostly visible in the photo. Read the printed text carefully, especially the collector number (bottom corner), the set code or set symbol, and the copyright year along the bottom edge: reprints often have the same name and number as the original, and the copyright year and any anniversary logo are how to tell them apart.
 Reply with ONLY a JSON object, no other text, in this shape:
 {"cards":[{
  "game": "pokemon" | "onepiece" | "other",
@@ -496,6 +530,8 @@ Reply with ONLY a JSON object, no other text, in this shape:
  "set_code": "set code printed on the card if visible (e.g. SVI, PAL, MEW, sv2a, OP05), else empty",
  "finish": "holo" | "reverse holo" | "non-holo" | "unknown",
  "variant": "short notes such as: alternate art, parallel, manga, full art, special illustration rare, gold, 1st edition, shadowless, promo stamp, or empty",
+ "copyright_year": "the copyright line printed along the bottom edge, e.g. ©2010 Pokémon, or ©2026 for a new reprint; copy the years you can read, else empty",
+ "reprint_mark": "describe any anniversary / celebration logo, stamp or reprint marking on the card (e.g. 30th Celebration logo), else empty",
  "confidence": 0.0
 }]}
 If no card is visible, reply {"cards":[]}.`;

@@ -90,7 +90,41 @@
     const want = wantsVariant(d);
     if (want && has) s += 8;
     if (!want && has) s -= 4;
+    // Reprints share name and number with the original; the copyright year tells them apart.
+    const year = printedYear(d);
+    const setYear = c.set.date ? Number(c.set.date.slice(0, 4)) : 0;
+    if (year && setYear) {
+      const gap = Math.abs(year - setYear);
+      s += gap === 0 ? 12 : gap === 1 ? 6 : -6;
+    }
+    if (d.reprint_mark && /anniversary|celebration|classic|25th|30th/i.test(c.set.name)) s += 6;
     return s;
+  }
+
+  // Latest 4-digit year in the copyright line, e.g. "©1995, 96, 98 Nintendo ©2026 Pokémon" -> 2026.
+  function printedYear(d) {
+    const years = String(d.copyright_year || '').match(/(19|20)\d{2}/g);
+    return years ? Math.max(...years.map(Number)) : 0;
+  }
+
+  /* Every version of a card in the same list: same name (reprints, other sets, promos) and
+     anything sharing its number with a similar name. Same number + same variant come first,
+     then newest set first. */
+  function versions(card, data, limit) {
+    limit = limit || 60;
+    const out = [];
+    for (const c of data.cards) {
+      const sameName = c._name === card._name;
+      const sameNum = !!card._num.left && c._num.left === card._num.left;
+      if (!sameName && !(sameNum && bigramSim(c._bg, card._bg) > 0.6)) continue;
+      let rank = 0;
+      if (sameNum) rank += 2;
+      if (c._variant === card._variant) rank += 1;
+      if (sameName && sameNum && c._variant === card._variant) rank += 1;
+      out.push({ card: c, rank });
+    }
+    out.sort((a, b) => (b.rank - a.rank) || String(b.card.set.date || '').localeCompare(String(a.card.set.date || '')));
+    return out.slice(0, limit).map((x) => x.card);
   }
 
   /* Best matches for one detected card. Returns [{card, score}] best first. */
@@ -163,7 +197,7 @@
     return out.slice(0, limit);
   }
 
-  const api = { normNum, splitNum, normText, baseName, decodeGame, match, isConfident, pickPrinting, search, textSim };
+  const api = { normNum, splitNum, normText, baseName, decodeGame, match, isConfident, pickPrinting, search, textSim, versions };
   root.Matcher = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof self !== 'undefined' ? self : globalThis);
