@@ -114,13 +114,21 @@ main { padding: 12px 12px 0; max-width: 720px; margin: 0 auto; }
 
 /* Sheets */
 dialog.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 30;
   width: 100%; max-width: 640px; max-height: 88vh;
-  margin: auto auto 0; border: 0; border-radius: 18px 18px 0 0;
+  margin: 0 auto; border: 0; border-radius: 18px 18px 0 0;
   background: var(--panel); color: var(--text);
   padding: 14px 16px calc(18px + var(--safe-b));
-  overflow: auto;
+  overflow: auto; -webkit-overflow-scrolling: touch;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.4);
 }
-dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog.sheet:not([open]) { display: none; }
+.sheet-overlay {
+  position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, 0.6);
+  display: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.sheet-overlay.on { display: block; }
+body.sheet-open { overflow: hidden; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .row { display: flex; gap: 8px; margin: 10px 0; align-items: center; }
 .row.end { justify-content: flex-end; }

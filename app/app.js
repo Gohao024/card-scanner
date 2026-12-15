@@ -3,6 +3,30 @@
   'use strict';
   const M = window.Matcher;
   const $ = (s) => document.querySelector(s);
+
+  // ---------- pop-up sheets ----------
+  // Sheets are shown with a plain overlay the app controls, not the browser's modal dialog:
+  // iPhone home-screen apps can leave a modal's lock on the page after it closes, which froze the screen.
+  const overlay = document.createElement('div');
+  overlay.className = 'sheet-overlay';
+  document.body.appendChild(overlay);
+  function openSheet(d) {
+    document.querySelectorAll('dialog.sheet[open]').forEach((x) => { if (x !== d) x.removeAttribute('open'); });
+    d.setAttribute('open', '');
+    overlay.classList.add('on');
+    document.body.classList.add('sheet-open');
+  }
+  function closeSheet(d) {
+    if (d) d.removeAttribute('open');
+    if (!document.querySelector('dialog.sheet[open]')) {
+      overlay.classList.remove('on');
+      document.body.classList.remove('sheet-open');
+    }
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  }
+  function closeAllSheets() { document.querySelectorAll('dialog.sheet[open]').forEach((d) => d.removeAttribute('open')); closeSheet(null); }
+  overlay.addEventListener('click', closeAllSheets);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllSheets(); });
   const GAME_LABEL = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon (JP)', onepiece: 'One Piece' };
   const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
@@ -855,7 +879,7 @@ If no card is visible, reply {"cards":[]}.`;
     $('#pick-game').value = item ? item.game : ($('#pick-game').value || 'pokemon');
     $('#pick-query').value = '';
     showPickResults();
-    dlgPick.showModal();
+    openSheet(dlgPick);
     if (!item) setTimeout(() => $('#pick-query').focus(), 50);
   }
 
@@ -876,7 +900,7 @@ If no card is visible, reply {"cards":[]}.`;
       list.unshift({ uid: uid(), game, pid: c.id, added: Date.now(), detected: null, candidates: [c.id], check: false,
         printing: M.pickPrinting(c.prices, '', '') });
     }
-    saveList(); render(); dlgPick.close(); queuePsa(); queueArtChecks();
+    saveList(); render(); closeSheet(dlgPick); queuePsa(); queueArtChecks();
   });
   $('#btn-search').addEventListener('click', () => openPicker(null));
 
@@ -922,7 +946,7 @@ If no card is visible, reply {"cards":[]}.`;
       : 'Normally found automatically. Only enter a cert if it can’t find one or picked the wrong card.';
     const q = c ? `PSA ${M.baseName(c.name)} ${c.num.split('/')[0]} ${c.set.name}` : 'PSA';
     $('#psa-find').href = `https://www.psacard.com/auctionprices/search?q=${encodeURIComponent(q.replace(/^PSA\s+/, ''))}`;
-    dlgPsa.showModal();
+    openSheet(dlgPsa);
   }
 
   async function savePsa(cert) {
@@ -934,7 +958,7 @@ If no card is visible, reply {"cards":[]}.`;
       delete psa[key];
       requested.add(key); store.set('cs.requested', [...requested]);
       lastRequestAt = Date.now(); startPolling();
-      render(); dlgPsa.close();
+      render(); closeSheet(dlgPsa);
     } catch (e) {
       $('#psa-msg').textContent = e.message;
     }
@@ -956,7 +980,7 @@ If no card is visible, reply {"cards":[]}.`;
     $('#set-repo').value = settings.ghRepo;
     const g = meta && meta.games ? Object.entries(meta.games).map(([k, v]) => `${GAME_LABEL[k] || k}: ${v.cards.toLocaleString()} cards`).join(' · ') : 'No price data loaded.';
     $('#set-data').textContent = g;
-    dlgSet.showModal();
+    openSheet(dlgSet);
   }
   $('#btn-settings').addEventListener('click', openSettings);
 
@@ -1012,14 +1036,14 @@ If no card is visible, reply {"cards":[]}.`;
     settings.ghToken = cleanKey($('#set-gh').value);
     settings.ghRepo = cleanRepo($('#set-repo').value);
     store.set('cs.settings', settings);
-    dlgSet.close();
+    closeSheet(dlgSet);
     showError('');
     render();
     queuePsa();
   });
   $('#btn-clear').addEventListener('click', () => {
     if (!list.length || !confirm(`Remove all ${list.length} cards from the list?`)) return;
-    list = []; saveList(); render(); dlgSet.close();
+    list = []; saveList(); render(); closeSheet(dlgSet);
   });
   $('#btn-export').addEventListener('click', async () => {
     const rows = [['Name', 'Game', 'Set', 'Released', 'Number', 'Rarity', 'Printing', 'Market Price', 'PSA pop report', 'TCGplayer']];
@@ -1039,16 +1063,10 @@ If no card is visible, reply {"cards":[]}.`;
   });
 
   // ---------- closing sheets ----------
-  // Explicit handlers (instead of relying on <form method="dialog">, which some iPhones ignore):
-  // the ✕ button closes its sheet, and so does tapping the dimmed area outside it.
-  document.querySelectorAll('dialog').forEach((d) => {
+  // The ✕ button closes its sheet; tapping the dimmed area is handled by the overlay above.
+  document.querySelectorAll('dialog.sheet').forEach((d) => {
     d.addEventListener('click', (e) => {
-      if (e.target.closest('[data-close]')) { e.preventDefault(); d.close(); return; }
-      if (e.target === d) {
-        const r = d.getBoundingClientRect();
-        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-        if (!inside) d.close();
-      }
+      if (e.target.closest('[data-close]')) { e.preventDefault(); closeSheet(d); }
     });
   });
 
