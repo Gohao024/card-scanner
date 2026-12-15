@@ -102,7 +102,7 @@
           <h3>${esc(c.name)}</h3>
           <div class="sub">${esc(c.set.name)}${c.set.date ? ` · released ${esc(released(c.set.date))}` : ''}</div>
           <div class="sub">${c.num ? '#' + esc(c.num) + ' · ' : ''}${esc(c.rarity)} · ${esc(GAME_LABEL[it.game])}</div>
-          ${it.check ? '<div class="flag">⚠︎ Not 100% sure this is the right version. Check the Version list below.</div>' : ''}
+          ${it.check ? `<div class="flag">⚠︎ Not 100% sure this is the right version. ${(art[artKey(it.game, c.id)] || {}).best && art[artKey(it.game, c.id)].best !== c.id ? 'The ★ version in the list below looks closest to your photo.' : 'Check the Version list below.'}</div>` : ''}
           <div class="price"><span class="amt">${money(m)}</span><span class="lbl">market${it.printing && printings.length > 1 ? ' · ' + esc(it.printing) : ''}</span></div>
           ${chips}
           ${psaHtml(it)}
@@ -457,26 +457,211 @@ or {"pages":[]} if you found no matching PSA page.`;
     }, 20 * 1000);
   }
 
-  // ---------- versions dropdown ----------
-  const versionCache = new Map();
-  function versionsOf(it, c) {
-    const k = `${it.game}:${c.id}`;
-    if (!versionCache.has(k)) versionCache.set(k, M.versions(c, games[it.game]));
-    return versionCache.get(k);
+  // ---------- versions of the same artwork ----------
+  // TCGplayer's data has no artwork field, and names/numbers aren't reliable (reprints can get new
+  // numbers; different art can share one). So: gather every printing with the same card name, then
+  // have the Claude AI API compare the actual pictures (TCGplayer's image of each, plus your photo)
+  // and keep only the same illustration. Results are remembered here and in art-versions.json in
+  // your GitHub repository, so each artwork is checked once.
+  const ART_FILE = 'art-versions.json';
+  const art = store.get('cs.art', {});          // "<game>:<pid>" -> {same:[ids], seen:[ids], best, at}
+  const artChecking = new Set();
+  const artFailed = {};                          // key -> error message (this session)
+  const photos = store.get('cs.photos', {});     // item uid -> small JPEG (base64) of your scan
+  const artKey = (game, id) => `${game}:${id}`;
+  const cdnImg = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_200w.jpg`;
+
+  function savePhoto(uid, b64) {
+    photos[uid] = b64;
+    const keys = Object.keys(photos);
+    while (keys.length > 60) delete photos[keys.shift()];   // keep the newest 60
+    store.set('cs.photos', photos);
   }
-  function versionLabel(v, current) {
+
+  function versionsOf(it, c) {
+    const data = games[it.game];
+    const rec = art[artKey(it.game, c.id)];
+    let vs;
+    if (rec) vs = [c, ...rec.same.map((id) => data.byId.get(id)).filter(Boolean)];
+    else vs = M.versions(c, data);                 // before the check: strict name + number + set size
+    const seen = new Set();
+    vs = vs.filter((v) => !seen.has(v.id) && seen.add(v.id));
+    vs.sort((a, b) => String(b.set.date || '').localeCompare(String(a.set.date || '')) || a.id - b.id);
+    return vs;
+  }
+  function versionLabel(v, current, best) {
     const p = Object.values(v.prices)[0];
     const year = (v.set.date || '').slice(0, 4);
-    const name = v.name !== current.name ? `${M.baseName(v.name) === M.baseName(current.name) ? v.name.replace(/\s+-\s+[A-Za-z]*\d[\w/-]*\s*$/, '') : v.name} · ` : '';
-    return `${name}${v.set.name}${year ? ` (${year})` : ''} · #${v.num} · ${v.rarity}${p && p[0] != null ? ` · ${money(p[0])}` : ''}`;
+    const name = v.name !== current.name ? `${v.name.replace(/\s+-\s+[A-Za-z]*\d[\w/-]*\s*$/, '')} · ` : '';
+    return `${best ? '★ ' : ''}${name}${v.set.name}${year ? ` (${year})` : ''} · #${v.num} · ${v.rarity}${p && p[0] != null ? ` · ${money(p[0])}` : ''}`;
   }
   function versionsHtml(it, c) {
+    const key = artKey(it.game, c.id);
+    const rec = art[key];
     const vs = versionsOf(it, c);
-    const opts = vs.map((v) => `<option value="${v.id}"${v.id === c.id ? ' selected' : ''}>${v.id === c.id ? '✓ ' : ''}${esc(versionLabel(v, c))}</option>`);
-    if (!vs.some((v) => v.id === c.id)) opts.unshift(`<option value="${c.id}" selected>✓ ${esc(versionLabel(c, c))}</option>`);
+    const best = rec && rec.best;
+    const opts = vs.map((v) => `<option value="${v.id}"${v.id === c.id ? ' selected' : ''}>${v.id === c.id ? '✓ ' : ''}${esc(versionLabel(v, c, v.id === best && v.id !== c.id))}</option>`);
     opts.push('<option value="search">Search all cards…</option>');
-    return `<label class="versions"><span>Version${vs.length > 1 ? ` (${vs.length})` : ''}</span><select data-act="version" aria-label="Choose version">${opts.join('')}</select></label>`;
+    let note = '';
+    if (artChecking.has(key)) note = '<span class="vnote">Comparing artwork…</span>';
+    else if (rec) note = `<span class="vnote ok">Same artwork ✓${best && best !== c.id ? ' · ★ = closest to your photo' : ''}</span>`;
+    else if (artFailed[key]) note = `<span class="vnote">Artwork check failed: ${esc(artFailed[key])}</span>`;
+    return `<div class="versions-wrap"><label class="versions"><span>Version${vs.length > 1 ? ` (${vs.length})` : ''}</span><select data-act="version" aria-label="Choose version">${opts.join('')}</select></label>${note}</div>`;
   }
+
+  /* Ask the Claude AI API which candidates show the same artwork as card c. */
+  async function compareArtwork(it, c, cands) {
+    const photo = photos[it.uid];
+    const content = [{ type: 'text', text:
+`You are comparing trading card artwork. Below is a REFERENCE card${photo ? ', then a PHOTO the collector took of their copy (it may show several cards; theirs is the ' + c.name + ')' : ''}, then numbered CANDIDATES from other sets and printings.
+
+Decide which candidates have the SAME ARTWORK as the reference: the same illustration (same drawing, pose, composition and background), even if the card around it differs.
+Count as the SAME artwork:
+- different holo pattern or finish: cracked ice, cosmos, reverse holo, non-holo, mirror, etched, gold
+- stamps or logos added: prerelease, staff, league, set or anniversary logos (e.g. 30th Celebration), "Pokémon Center" stamps
+- different border, frame, card text, set symbol, card number, language, jumbo/oversized size
+- the same drawing slightly cropped or extended (near-identical)
+Count as DIFFERENT artwork: any different illustration of the same Pokémon or character (different pose, scene, angle, style or artist), even with the same name and number. Placeholder or missing images are different.
+${photo ? 'Also say which candidate (or "ref") looks most like the exact card in the PHOTO (stamps, holo pattern, border); null if you can\'t tell.' : ''}
+Reply with ONLY JSON: {"same":[candidate numbers],"best":${photo ? 'candidate number, "ref" or null' : 'null'}}` },
+      { type: 'text', text: `REFERENCE: ${c.name} · ${c.set.name} · #${c.num} · ${c.rarity}` },
+      { type: 'image', source: { type: 'url', url: cdnImg(c.id) } },
+    ];
+    if (photo) {
+      content.push({ type: 'text', text: 'PHOTO:' });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: photo } });
+    }
+    cands.forEach((v, i) => {
+      content.push({ type: 'text', text: `CANDIDATE ${i + 1}: ${v.name} · ${v.set.name} · #${v.num} · ${v.rarity}` });
+      content.push({ type: 'image', source: { type: 'url', url: cdnImg(v.id) } });
+    });
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': settings.key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({ model: settings.model || DEFAULT_MODEL, max_tokens: 400, messages: [{ role: 'user', content }] }),
+    });
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try { msg = (await r.json()).error.message || msg; } catch { /* keep */ }
+      const e = new Error(msg); e.status = r.status; throw e;
+    }
+    const j = await r.json();
+    const text = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    const o = extractJson(text, 'same');
+    if (!o || !Array.isArray(o.same)) throw new Error('unexpected reply');
+    const same = [...new Set(o.same.map(Number).filter((n) => n >= 1 && n <= cands.length))].map((n) => cands[n - 1].id);
+    let best = null;
+    if (o.best === 'ref') best = c.id;
+    else if (Number(o.best) >= 1 && Number(o.best) <= cands.length && same.includes(cands[Number(o.best) - 1].id)) best = cands[Number(o.best) - 1].id;
+    return { same, best };
+  }
+
+  // Images that don't load are left out before asking (a broken image would fail the whole request).
+  function imageLoads(url) {
+    return new Promise((res) => {
+      const im = new Image();
+      const t = setTimeout(() => res(false), 8000);
+      im.onload = () => { clearTimeout(t); res(im.naturalWidth > 20); };
+      im.onerror = () => { clearTimeout(t); res(false); };
+      im.src = url;
+    });
+  }
+
+  async function checkArtwork(it) {
+    const c = cardOf(it);
+    const data = games[it.game];
+    if (!c || !data || !settings.key) return;
+    const key = artKey(it.game, c.id);
+    let cands = M.artCandidates(c, data, 40);
+    const prev = art[key];
+    if (prev && cands.every((v) => prev.seen.includes(v.id))) return;   // nothing new since last check
+    artChecking.add(key); render();
+    try {
+      if (!cands.length) { art[key] = { same: [], seen: [], best: null, at: Date.now() }; return; }
+      const ok = await Promise.all(cands.map((v) => imageLoads(cdnImg(v.id))));
+      const shown = cands.filter((_, i) => ok[i]);
+      let result = { same: [], best: null };
+      if (shown.length) {
+        try { result = await compareArtwork(it, c, shown); }
+        catch (e) {
+          // If the server couldn't fetch an image, try once more with half the candidates at a time.
+          if (e.status === 400 && /image|url|fetch/i.test(e.message) && shown.length > 1) {
+            const half = Math.ceil(shown.length / 2);
+            const a = await compareArtwork(it, c, shown.slice(0, half)).catch(() => ({ same: [], best: null }));
+            const b = await compareArtwork(it, c, shown.slice(half)).catch(() => ({ same: [], best: null }));
+            result = { same: [...a.same, ...b.same], best: a.best || b.best };
+          } else throw e;
+        }
+      }
+      const rec = { same: result.same, seen: cands.map((v) => v.id), best: result.best, at: Date.now() };
+      art[key] = rec;
+      // Same artwork works both ways: record the group for every member too.
+      const group = [c.id, ...rec.same];
+      for (const id of rec.same) {
+        art[artKey(it.game, id)] = { same: group.filter((x) => x !== id), seen: rec.seen.filter((x) => x !== id).concat(c.id), best: null, at: rec.at };
+      }
+      store.set('cs.art', art);
+      delete artFailed[key];
+      saveArtToRepo(group.map((id) => artKey(it.game, id)));
+    } catch (e) {
+      artFailed[key] = e.message;
+    } finally {
+      artChecking.delete(key);
+      render();
+    }
+  }
+
+  let artSaveKeys = new Set(), artSaveTimer = null;
+  function saveArtToRepo(keys) {
+    if (!settings.ghToken || !settings.ghRepo) return;
+    keys.forEach((k) => artSaveKeys.add(k));
+    clearTimeout(artSaveTimer);
+    artSaveTimer = setTimeout(async () => {
+      const ks = [...artSaveKeys]; artSaveKeys = new Set();
+      try {
+        await updateRepoFile(ART_FILE, (d) => { for (const k of ks) if (art[k]) d[k] = { same: art[k].same, seen: art[k].seen, at: art[k].at }; }, 'Remember same-artwork versions');
+      } catch { ks.forEach((k) => artSaveKeys.add(k)); }
+    }, 2000);
+  }
+  async function loadArt() {
+    if (!settings.ghRepo) return;
+    try {
+      const r = await fetch(`https://raw.githubusercontent.com/${settings.ghRepo}/main/${ART_FILE}?t=${Date.now()}`, { cache: 'no-store' });
+      if (!r.ok) return;
+      const remote = await r.json();
+      for (const [k, v] of Object.entries(remote || {})) {
+        if (v && Array.isArray(v.same) && (!art[k] || (v.at || 0) > (art[k].at || 0))) art[k] = { ...v, best: art[k] ? art[k].best : null };
+      }
+      store.set('cs.art', art);
+    } catch { /* offline or no file yet */ }
+  }
+
+  let artQueueTimer = null, artRunning = false;
+  function queueArtChecks() {
+    clearTimeout(artQueueTimer);
+    artQueueTimer = setTimeout(runArtChecks, 600);
+  }
+  async function runArtChecks() {
+    if (artRunning || !settings.key) return;
+    artRunning = true;
+    try {
+      const seen = new Set();
+      for (const it of [...list]) {
+        const c = cardOf(it);
+        if (!c) continue;
+        const key = artKey(it.game, c.id);
+        if (seen.has(key) || artFailed[key]) continue;
+        seen.add(key);
+        await checkArtwork(it);
+      }
+    } finally { artRunning = false; }
+  }
+
   $('#list').addEventListener('change', (e) => {
     const sel = e.target.closest('select[data-act="version"]');
     if (!sel) return;
@@ -488,7 +673,7 @@ or {"pages":[]} if you found no matching PSA page.`;
     it.pid = c.id;
     it.check = false;
     it.printing = M.pickPrinting(c.prices, it.detected?.finish, it.detected?.variant);
-    saveList(); render(); queuePsa();
+    saveList(); render(); queuePsa(); queueArtChecks();
   });
 
   $('#list').addEventListener('click', (e) => {
@@ -497,7 +682,7 @@ or {"pages":[]} if you found no matching PSA page.`;
     const it = list.find((x) => x.uid === btn.closest('.item').dataset.uid);
     if (!it) return;
     const act = btn.dataset.act;
-    if (act === 'remove') { list = list.filter((x) => x !== it); saveList(); render(); }
+    if (act === 'remove') { list = list.filter((x) => x !== it); delete photos[it.uid]; store.set('cs.photos', photos); saveList(); render(); }
     if (act === 'printing') { it.printing = btn.dataset.p; saveList(); render(); queuePsa(); }
     if (act === 'change') openPicker(it);
     if (act === 'psa') openPsa(it);
@@ -505,7 +690,7 @@ or {"pages":[]} if you found no matching PSA page.`;
   });
 
   // ---------- scanning ----------
-  async function resizeImage(file, max = 1400) {
+  async function resizeImage(file, max = 1400, quality = 0.85) {
     const url = URL.createObjectURL(file);
     try {
       const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not open that photo.')); i.src = url; });
@@ -514,7 +699,7 @@ or {"pages":[]} if you found no matching PSA page.`;
       cv.width = Math.round(im.naturalWidth * scale);
       cv.height = Math.round(im.naturalHeight * scale);
       cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
-      return cv.toDataURL('image/jpeg', 0.85).split(',')[1];
+      return cv.toDataURL('image/jpeg', quality).split(',')[1];
     } finally { URL.revokeObjectURL(url); }
   }
 
@@ -609,6 +794,7 @@ If no card is visible, reply {"cards":[]}.`;
       try {
         busy(files.length > 1 ? `Reading photo ${i + 1} of ${files.length}…` : 'Reading card…');
         const b64 = await resizeImage(files[i]);
+        const small = await resizeImage(files[i], 520, 0.6).catch(() => null);
         const found = await identify(b64);
         if (!found.length) { misses.push('No card found in the photo.'); continue; }
         busy('Matching to TCGplayer…');
@@ -617,6 +803,7 @@ If no card is visible, reply {"cards":[]}.`;
           if (!res) { misses.push(`${d.name || 'A card'} isn't Pokémon or One Piece.`); continue; }
           if (res.unmatched) { misses.push(`Couldn't match “${d.name} ${d.number || ''}”. Use Search to add it.`); continue; }
           list.unshift(res.item); added++;
+          if (small) savePhoto(res.item.uid, small);
         }
         saveList(); render();
       } catch (e) {
@@ -624,7 +811,7 @@ If no card is visible, reply {"cards":[]}.`;
       }
     }
     busy('');
-    if (added) queuePsa();
+    if (added) { queuePsa(); queueArtChecks(); }
     if (misses.length) showError(misses.join(' '));
     if (added) window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -652,11 +839,12 @@ If no card is visible, reply {"cards":[]}.`;
     const q = $('#pick-query').value.trim();
     let cards;
     if (q) cards = M.search(q, data).map((r) => r.card);
-    else if (pickTarget && pickTarget.game === game) cards = pickTarget.candidates.map((id) => data.byId.get(id)).filter(Boolean);
+    else if (pickTarget && pickTarget.game === game && cardOf(pickTarget)) cards = versionsOf(pickTarget, cardOf(pickTarget));
     else cards = [];
     box.innerHTML = cards.length
       ? cards.map((c) => pickRow(c, pickTarget && c.id === pickTarget.pid)).join('')
       : `<p class="muted small">${q ? 'No matches. Try fewer words, or just the number.' : 'Type a card name, number or set.'}</p>`;
+    if (!q && cards.length && pickTarget) box.insertAdjacentHTML('afterbegin', `<p class="muted small">${art[artKey(pickTarget.game, pickTarget.pid)] ? 'Versions with the same artwork. Type to search all cards.' : 'Likely versions (artwork not checked yet). Type to search all cards.'}</p>`);
   }
 
   function openPicker(item) {
@@ -688,7 +876,7 @@ If no card is visible, reply {"cards":[]}.`;
       list.unshift({ uid: uid(), game, pid: c.id, added: Date.now(), detected: null, candidates: [c.id], check: false,
         printing: M.pickPrinting(c.prices, '', '') });
     }
-    saveList(); render(); dlgPick.close(); queuePsa();
+    saveList(); render(); dlgPick.close(); queuePsa(); queueArtChecks();
   });
   $('#btn-search').addEventListener('click', () => openPicker(null));
 
@@ -850,14 +1038,29 @@ If no card is visible, reply {"cards":[]}.`;
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });
 
+  // ---------- closing sheets ----------
+  // Explicit handlers (instead of relying on <form method="dialog">, which some iPhones ignore):
+  // the ✕ button closes its sheet, and so does tapping the dimmed area outside it.
+  document.querySelectorAll('dialog').forEach((d) => {
+    d.addEventListener('click', (e) => {
+      if (e.target.closest('[data-close]')) { e.preventDefault(); d.close(); return; }
+      if (e.target === d) {
+        const r = d.getBoundingClientRect();
+        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        if (!inside) d.close();
+      }
+    });
+  });
+
   // ---------- start ----------
   async function start() {
     render();
-    await Promise.all([loadMeta(), loadSetLinks()]);
+    await Promise.all([loadMeta(), loadSetLinks(), loadArt()]);
     const needed = [...new Set(list.map((i) => i.game))];
     await Promise.allSettled(needed.map(loadGame));
     render();
     queuePsa();
+    queueArtChecks();
     if (!settings.key) showError('Welcome! Open Settings (gear icon) and add your Claude AI API key to start scanning.');
     // Warm up the rest in the background so the first scan is quick.
     setTimeout(() => ['pokemon', 'onepiece', 'pokemon-jp'].forEach((g) => loadGame(g).catch(() => {})), 1500);

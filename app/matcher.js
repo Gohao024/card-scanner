@@ -124,6 +124,42 @@
     return out.slice(0, limit);
   }
 
+  /* The card's name without print details, for finding other printings of the same card:
+     "Gengar (Prime)", "Gengar 094/165 (Cosmos Holo)", "Gengar - 094/165 [Deck Exclusive]" -> "gengar".
+     Keeps parts of the name that make it a different card: "ex", "GX", "V", "VMAX", "& Mimikyu"… */
+  const PRINT_WORDS = /\b(holo|holofoil|reverse|non[- ]?holo|cosmos|cracked|ice|mirror|foil|stamped|stamp|prerelease|staff|promo|jumbo|oversized|deck|exclusive|theme|league|winner|championship|alternate|alt|art|full|parallel)\b/gi;
+  function nameKey(name) {
+    let s = String(name || '');
+    s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+    s = s.replace(/\s+-\s+.*$/, ' ');
+    s = s.replace(/\b[a-z]{0,6}\d{1,4}[a-z]?\s*\/\s*[a-z]{0,6}\d{1,4}\b/gi, ' ');   // 094/165, TG05/TG30
+    s = s.replace(/\b(?:swsh|sm|xy|bw|dp|hgss|svp|sv|smp|op|st|eb|p)-?\d{1,4}\b/gi, ' '); // promo codes
+    s = s.replace(PRINT_WORDS, ' ');
+    return normText(s);
+  }
+
+  /* Everything that might be the same artwork, for the image check to confirm: same name key,
+     same game. Likeliest first (same number and set size, then same number, then same set size,
+     then newest). The image check decides; this only gathers. */
+  function artCandidates(card, data, limit) {
+    limit = limit || 40;
+    const key = nameKey(card.name);
+    if (!key) return [];
+    const left = card._num.left, total = card._num.total;
+    const out = [];
+    for (const c of data.cards) {
+      if (c._ak === undefined) c._ak = nameKey(c.name);   // cached on the card
+      if (c.id === card.id || c._ak !== key) continue;
+      let r = 0;
+      if (left && c._num.left === left) r += 4;
+      if (total && c._num.total === total) r += 2;
+      if (c.set.id === card.set.id) r += 1;
+      out.push({ c, r });
+    }
+    out.sort((a, b) => (b.r - a.r) || String(b.c.set.date || '').localeCompare(String(a.c.set.date || '')));
+    return out.slice(0, limit).map((x) => x.c);
+  }
+
   /* Best matches for one detected card. Returns [{card, score}] best first. */
   function match(detected, data, limit) {
     limit = limit || 8;
@@ -194,7 +230,7 @@
     return out.slice(0, limit);
   }
 
-  const api = { normNum, splitNum, normText, baseName, decodeGame, match, isConfident, pickPrinting, search, textSim, versions };
+  const api = { normNum, splitNum, normText, baseName, decodeGame, match, isConfident, pickPrinting, search, textSim, versions, nameKey, artCandidates };
   root.Matcher = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof self !== 'undefined' ? self : globalThis);

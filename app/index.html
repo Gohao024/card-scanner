@@ -56,10 +56,10 @@
 
   <!-- Pick / change match -->
   <dialog id="dlg-pick" class="sheet">
-    <form method="dialog" class="sheet-head">
+    <div class="sheet-head">
       <h2 id="pick-title">Choose the right card</h2>
-      <button class="icon-btn" aria-label="Close">✕</button>
-    </form>
+      <button type="button" class="icon-btn close-btn" data-close aria-label="Close">✕</button>
+    </div>
     <div id="pick-detected" class="muted small"></div>
     <div class="row">
       <select id="pick-game" aria-label="Game">
@@ -74,10 +74,10 @@
 
   <!-- PSA link -->
   <dialog id="dlg-psa" class="sheet">
-    <form method="dialog" class="sheet-head">
+    <div class="sheet-head">
       <h2>PSA population</h2>
-      <button class="icon-btn" aria-label="Close">✕</button>
-    </form>
+      <button type="button" class="icon-btn close-btn" data-close aria-label="Close">✕</button>
+    </div>
     <p id="psa-card" class="small"></p>
     <p class="small muted">The app finds this card on PSA’s own website by itself and confirms it with PSA. If it picked the wrong card or can’t find it, you can enter the cert number of any PSA-graded copy here instead.</p>
     <div class="row">
@@ -95,10 +95,10 @@
 
   <!-- Settings -->
   <dialog id="dlg-settings" class="sheet">
-    <form method="dialog" class="sheet-head">
+    <div class="sheet-head">
       <h2>Settings</h2>
-      <button class="icon-btn" aria-label="Close">✕</button>
-    </form>
+      <button type="button" class="icon-btn close-btn" data-close aria-label="Close">✕</button>
+    </div>
     <label class="field">Claude AI API key <span class="muted">(reads your cards)</span>
       <input id="set-key" class="secret" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sk-ant-…">
     </label>

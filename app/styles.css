@@ -156,3 +156,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .versions { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
 .versions span { flex: 0 0 auto; }
 .versions select { flex: 1 1 auto; font-size: 16px; padding: 8px 10px; min-width: 0; text-overflow: ellipsis; }
+
+.close-btn { width: 44px; height: 44px; font-size: 20px; color: var(--text); background: var(--panel-2); border-radius: 50%; touch-action: manipulation; }
+
+.versions-wrap { margin-top: 10px; }
+.versions-wrap .versions { margin-top: 0; }
+.vnote { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.vnote.ok { color: var(--good); }
