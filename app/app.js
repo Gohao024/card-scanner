@@ -35,7 +35,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllSheets(); });
   const GAME_LABEL = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon (JP)', onepiece: 'One Piece' };
   const DEFAULT_MODEL = 'claude-sonnet-5-5';
-  const APP_VERSION = 12;
+  const APP_VERSION = 13;
 
   // ---------- storage ----------
   const store = {
@@ -345,7 +345,9 @@ Reply with ONLY this JSON: {"url":"https://www.psacard.com/pop/tcg-cards/...","t
   function extractJson(text, field) {
     const at = text.lastIndexOf(`"${field}"`);
     if (at < 0) return null;
-    for (let start = text.lastIndexOf('{', at); start >= 0; start = text.lastIndexOf('{', start - 1)) {
+    // Walk outward through each "{" before the field. (lastIndexOf with -1 means "from 0", so the
+    // loop must stop explicitly at the start of the text, or it would repeat forever.)
+    for (let start = text.lastIndexOf('{', at); start >= 0; start = start > 0 ? text.lastIndexOf('{', start - 1) : -1) {
       let depth = 0, inStr = false, esc = false;
       for (let i = start; i < text.length; i++) {
         const ch = text[i];
@@ -353,7 +355,7 @@ Reply with ONLY this JSON: {"url":"https://www.psacard.com/pop/tcg-cards/...","t
         if (ch === '"') inStr = true;
         else if (ch === '{') depth++;
         else if (ch === '}' && --depth === 0) {
-          try { const o = JSON.parse(text.slice(start, i + 1)); if (o && o[field]) return o; } catch { /* try an outer brace */ }
+          try { const o = JSON.parse(text.slice(start, i + 1)); if (o && typeof o === 'object' && field in o) return o; } catch { /* try an outer brace */ }
           break;
         }
       }
