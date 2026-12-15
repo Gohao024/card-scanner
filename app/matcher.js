@@ -107,24 +107,21 @@
     return years ? Math.max(...years.map(Number)) : 0;
   }
 
-  /* Every version of a card in the same list: same name (reprints, other sets, promos) and
-     anything sharing its number with a similar name. Same number + same variant come first,
-     then newest set first. */
+  /* Versions of the same artwork: same card name (ignoring tags like "(Prime)" or "(Cosmos Holo)"),
+     same card number and, when both show one, the same set total. That covers reprints such as the
+     30th Celebration Classic Collection plus holo-pattern, stamped and promo copies of one card,
+     without listing every other card that shares the Pokémon's name. Newest set first. */
   function versions(card, data, limit) {
-    limit = limit || 60;
-    const out = [];
-    for (const c of data.cards) {
-      const sameName = c._name === card._name;
-      const sameNum = !!card._num.left && c._num.left === card._num.left;
-      if (!sameName && !(sameNum && bigramSim(c._bg, card._bg) > 0.6)) continue;
-      let rank = 0;
-      if (sameNum) rank += 2;
-      if (c._variant === card._variant) rank += 1;
-      if (sameName && sameNum && c._variant === card._variant) rank += 1;
-      out.push({ card: c, rank });
-    }
-    out.sort((a, b) => (b.rank - a.rank) || String(b.card.set.date || '').localeCompare(String(a.card.set.date || '')));
-    return out.slice(0, limit).map((x) => x.card);
+    limit = limit || 40;
+    const left = card._num.left;
+    const out = data.cards.filter((c) => {
+      if (c.id === card.id) return true;
+      if (!left || c._num.left !== left) return false;
+      if (card._num.total && c._num.total && c._num.total !== card._num.total) return false;
+      return c._name === card._name || bigramSim(c._bg, card._bg) >= 0.85;
+    });
+    out.sort((a, b) => String(b.set.date || '').localeCompare(String(a.set.date || '')) || a.id - b.id);
+    return out.slice(0, limit);
   }
 
   /* Best matches for one detected card. Returns [{card, score}] best first. */
