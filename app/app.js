@@ -16,8 +16,14 @@
     overlay.classList.add('on');
     document.body.classList.add('sheet-open');
   }
+  // Remove anything that could leave the screen locked (older versions used the browser's modal dialog).
+  function unlockScreen() {
+    document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+    document.querySelectorAll('dialog').forEach((dl) => { if (dl.open && !dl.classList.contains('sheet')) { try { dl.close(); } catch { /* ignore */ } } });
+  }
   function closeSheet(d) {
-    if (d) d.removeAttribute('open');
+    if (d) { d.removeAttribute('open'); try { if (d.open) d.close(); } catch { /* ignore */ } }
+    unlockScreen();
     if (!document.querySelector('dialog.sheet[open]')) {
       overlay.classList.remove('on');
       document.body.classList.remove('sheet-open');
@@ -29,6 +35,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllSheets(); });
   const GAME_LABEL = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon (JP)', onepiece: 'One Piece' };
   const DEFAULT_MODEL = 'claude-sonnet-5-5';
+  const APP_VERSION = 12;
 
   // ---------- storage ----------
   const store = {
@@ -689,6 +696,7 @@ Reply with ONLY JSON: {"same":[candidate numbers],"best":${photo ? 'candidate nu
   $('#list').addEventListener('change', (e) => {
     const sel = e.target.closest('select[data-act="version"]');
     if (!sel) return;
+    sel.blur();
     const it = list.find((x) => x.uid === sel.closest('.item').dataset.uid);
     if (!it) return;
     if (sel.value === 'search') { render(); openPicker(it); return; }
@@ -979,7 +987,7 @@ If no card is visible, reply {"cards":[]}.`;
     $('#set-gh').value = settings.ghToken;
     $('#set-repo').value = settings.ghRepo;
     const g = meta && meta.games ? Object.entries(meta.games).map(([k, v]) => `${GAME_LABEL[k] || k}: ${v.cards.toLocaleString()} cards`).join(' · ') : 'No price data loaded.';
-    $('#set-data').textContent = g;
+    $('#set-data').textContent = `${g} · App version ${APP_VERSION}`;
     openSheet(dlgSet);
   }
   $('#btn-settings').addEventListener('click', openSettings);
@@ -1072,6 +1080,8 @@ If no card is visible, reply {"cards":[]}.`;
 
   // ---------- start ----------
   async function start() {
+    document.querySelectorAll('dialog').forEach((dl) => dl.removeAttribute('open'));
+    unlockScreen();
     render();
     await Promise.all([loadMeta(), loadSetLinks(), loadArt()]);
     const needed = [...new Set(list.map((i) => i.game))];
