@@ -160,6 +160,12 @@
     return out.slice(0, limit).map((x) => x.c);
   }
 
+  /* How well one card fits what was read off the photo (same scoring as match()). */
+  function scoreFor(detected, card) {
+    const d = detected || {};
+    return scoreCard(card, d, splitNum(d.number), bigrams(normText(baseName(d.name))), d.set_name ? bigrams(normText(d.set_name)) : null);
+  }
+
   /* Best matches for one detected card. Returns [{card, score}] best first. */
   function match(detected, data, limit) {
     limit = limit || 8;
@@ -230,7 +236,7 @@
     return out.slice(0, limit);
   }
 
-  const api = { normNum, splitNum, normText, baseName, decodeGame, match, isConfident, pickPrinting, search, textSim, versions, nameKey, artCandidates };
+  const api = { normNum, splitNum, normText, baseName, decodeGame, match, isConfident, pickPrinting, search, textSim, versions, nameKey, artCandidates, scoreFor };
   root.Matcher = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof self !== 'undefined' ? self : globalThis);

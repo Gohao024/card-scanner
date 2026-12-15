@@ -1,6 +1,6 @@
 // Offline support. Everything is fetched fresh from the network first, so a new version of the
 // app shows up the first time you open it; the saved copy is only used when you're offline.
-const CACHE = 'card-scanner-v13';
+const CACHE = 'card-scanner-v14';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'matcher.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', (e) => {

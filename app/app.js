@@ -35,7 +35,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllSheets(); });
   const GAME_LABEL = { pokemon: 'Pokémon', 'pokemon-jp': 'Pokémon (JP)', onepiece: 'One Piece' };
   const DEFAULT_MODEL = 'claude-sonnet-5-5';
-  const APP_VERSION = 13;
+  const APP_VERSION = 14;
 
   // ---------- storage ----------
   const store = {
@@ -133,7 +133,7 @@
           <h3>${esc(c.name)}</h3>
           <div class="sub">${esc(c.set.name)}${c.set.date ? ` · released ${esc(released(c.set.date))}` : ''}</div>
           <div class="sub">${c.num ? '#' + esc(c.num) + ' · ' : ''}${esc(c.rarity)} · ${esc(GAME_LABEL[it.game])}</div>
-          ${it.check ? `<div class="flag">⚠︎ Not 100% sure this is the right version. ${(art[artKey(it.game, c.id)] || {}).best && art[artKey(it.game, c.id)].best !== c.id ? 'The ★ version in the list below looks closest to your photo.' : 'Check the Version list below.'}</div>` : ''}
+          ${it.check ? `<div class="flag">⚠︎ Not 100% sure this is the right version. ${it.photoBest && it.photoBest !== c.id ? 'The ★ version in the list below looks closest to your photo.' : 'Check the Version list below.'}</div>` : ''}
           <div class="price"><span class="amt">${money(m)}</span><span class="lbl">market${it.printing && printings.length > 1 ? ' · ' + esc(it.printing) : ''}</span></div>
           ${chips}
           ${psaHtml(it)}
@@ -519,8 +519,18 @@ or {"pages":[]} if you found no matching PSA page.`;
     else vs = M.versions(c, data);                 // before the check: strict name + number + set size
     const seen = new Set();
     vs = vs.filter((v) => !seen.has(v.id) && seen.add(v.id));
-    vs.sort((a, b) => String(b.set.date || '').localeCompare(String(a.set.date || '')) || a.id - b.id);
-    return vs;
+    return rankVersions(it, vs);
+  }
+  // Closest match first: the version that looks most like your photo, then the best fit to what was
+  // read off the card (number, set, copyright year, printing), then newest.
+  function rankVersions(it, vs) {
+    const d = it.detected;
+    const best = it.photoBest;
+    const score = new Map(vs.map((v) => [v.id, d ? M.scoreFor(d, v) : 0]));
+    return vs.slice().sort((a, b) =>
+      ((b.id === best) - (a.id === best)) ||
+      (score.get(b.id) - score.get(a.id)) ||
+      String(b.set.date || '').localeCompare(String(a.set.date || '')) || a.id - b.id);
   }
   function versionLabel(v, current, best) {
     const p = Object.values(v.prices)[0];
@@ -532,12 +542,12 @@ or {"pages":[]} if you found no matching PSA page.`;
     const key = artKey(it.game, c.id);
     const rec = art[key];
     const vs = versionsOf(it, c);
-    const best = rec && rec.best;
+    const best = it.photoBest;
     const opts = vs.map((v) => `<option value="${v.id}"${v.id === c.id ? ' selected' : ''}>${v.id === c.id ? '✓ ' : ''}${esc(versionLabel(v, c, v.id === best && v.id !== c.id))}</option>`);
     opts.push('<option value="search">Search all cards…</option>');
     let note = '';
     if (artChecking.has(key)) note = '<span class="vnote">Comparing artwork…</span>';
-    else if (rec) note = `<span class="vnote ok">Same artwork ✓${best && best !== c.id ? ' · ★ = closest to your photo' : ''}</span>`;
+    else if (rec) note = `<span class="vnote ok">Same artwork ✓${it.autoSwitched && best === c.id ? ' · switched to the version closest to your photo' : best && best !== c.id ? ' · ★ = closest to your photo' : ''}</span>`;
     else if (artFailed[key]) note = `<span class="vnote">Artwork check failed: ${esc(artFailed[key])}</span>`;
     return `<div class="versions-wrap"><label class="versions"><span>Version${vs.length > 1 ? ` (${vs.length})` : ''}</span><select data-act="version" aria-label="Choose version">${opts.join('')}</select></label>${note}</div>`;
   }
@@ -640,6 +650,17 @@ Reply with ONLY JSON: {"same":[candidate numbers],"best":${photo ? 'candidate nu
       }
       store.set('cs.art', art);
       delete artFailed[key];
+      if (result.best && photos[it.uid]) {
+        it.photoBest = result.best;
+        const nb = data.byId.get(result.best);
+        if (nb && result.best !== c.id && !it.userPicked) {
+          it.pid = nb.id;
+          it.printing = M.pickPrinting(nb.prices, it.detected?.finish, it.detected?.variant);
+          it.check = false;
+          it.autoSwitched = true;
+        }
+        saveList();
+      }
       saveArtToRepo(group.map((id) => artKey(it.game, id)));
     } catch (e) {
       artFailed[key] = e.message;
@@ -706,6 +727,8 @@ Reply with ONLY JSON: {"same":[candidate numbers],"best":${photo ? 'candidate nu
     if (!c || c.id === it.pid) return;
     it.pid = c.id;
     it.check = false;
+    it.userPicked = true;
+    it.autoSwitched = false;
     it.printing = M.pickPrinting(c.prices, it.detected?.finish, it.detected?.variant);
     saveList(); render(); queuePsa(); queueArtChecks();
   });
@@ -905,6 +928,8 @@ If no card is visible, reply {"cards":[]}.`;
       pickTarget.game = game;
       pickTarget.pid = c.id;
       pickTarget.check = false;
+      pickTarget.userPicked = true;
+      pickTarget.autoSwitched = false;
       pickTarget.printing = M.pickPrinting(c.prices, pickTarget.detected?.finish, pickTarget.detected?.variant);
     } else {
       list.unshift({ uid: uid(), game, pid: c.id, added: Date.now(), detected: null, candidates: [c.id], check: false,
